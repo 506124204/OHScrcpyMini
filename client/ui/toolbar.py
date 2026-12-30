@@ -14,7 +14,7 @@ class Toolbar(ttk.Frame):
         self._actions = list(actions)
         self._columns = 0
         for text, callback in self._actions:
-            button = ttk.Button(self, text=text, command=callback)
+            button = ttk.Button(self, text=text, command=callback, takefocus=False)
             self.buttons[text] = button
         self._reflow(len(self._actions) or 1)
         self.bind("<Configure>", self._on_resize)
@@ -56,3 +56,8 @@ class Toolbar(ttk.Frame):
     def set_text(self, key: str, text: str):
         if key in self.buttons:
             self.buttons[key].configure(text=text)
+
+    def set_style(self, key: str, style: str):
+        """切换按钮样式，例如录屏时改成红色危险样式。"""
+        if key in self.buttons:
+            self.buttons[key].configure(style=style)

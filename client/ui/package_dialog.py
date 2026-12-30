@@ -8,6 +8,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from ..core.logger import get_logger
+from .theme import theme
 
 LOG = get_logger("ui.package")
 
@@ -15,6 +16,7 @@ LOG = get_logger("ui.package")
 class PackageDialog(tk.Toplevel):
     def __init__(self, master, session):
         super().__init__(master)
+        self.configure(bg=theme.color("bg"))
         self.session = session
         self.title(f"应用管理 - {session.device.display_name}")
         self.geometry("460x520")
@@ -25,6 +27,7 @@ class PackageDialog(tk.Toplevel):
         frame.pack(fill="both", expand=True)
 
         self.listbox = tk.Listbox(frame, exportselection=False)
+        theme.style_listbox(self.listbox)
         self.listbox.pack(fill="both", expand=True)
         self.listbox.bind("<<ListboxSelect>>", self._on_select)
 

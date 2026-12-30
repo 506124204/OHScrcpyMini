@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 struct OH_AVScreenCapture;
 
@@ -27,6 +28,9 @@ struct CaptureOptions {
     bool audioEnabled = true;
     std::string audioSource = "inner"; // inner / mic / both
     bool snapshotOnly = false;         // 仅使用截图通道（-m snapshot）
+    // 截图通道并发数：多路 snapshot_display 并行抓帧，线性提升帧率（1..4）
+    int jpegWorkers = 3;
+    // 截图通道宽高为 0 时输出设备原生分辨率
 };
 
 class Encoder;
@@ -53,6 +57,9 @@ public:
     // RGBA 回退通道的音频为 PCM，需要通知客户端
     bool IsPcmAudio() const { return pcmAudio_; }
     bool IsJpegMode() const { return pipeline_ == 3; }
+    // 截图通道实际输出分辨率（原生尺寸时宽高由首帧解析得出）
+    int JpegWidth() const { return jpegWidth_; }
+    int JpegHeight() const { return jpegHeight_; }
     const char *PipelineName() const
     {
         return pipeline_ == 1 ? "es" : (pipeline_ == 2 ? "rgba" : (pipeline_ == 3 ? "jpeg" : "none"));
@@ -70,12 +77,17 @@ private:
     void ReleaseCapture();
     void HandleVideo();
     void HandleAudio(int type);
-    void JpegLoop(const std::string &path);
+    void JpegWorker(int worker, const std::string &path);
+    void JoinJpegWorkers();
 
     OH_AVScreenCapture *capture_ = nullptr;
     std::unique_ptr<Encoder> encoder_;
-    std::thread jpegThread_;
+    std::vector<std::thread> jpegThreads_;
     std::atomic<bool> jpegStop_{false};
+    std::atomic<uint64_t> jpegSeq_{0};
+    std::atomic<uint64_t> jpegPushed_{0};
+    std::atomic<int> jpegWidth_{0};
+    std::atomic<int> jpegHeight_{0};
     CaptureOptions options_;
     VideoSink videoSink_;
     AudioSink audioSink_;

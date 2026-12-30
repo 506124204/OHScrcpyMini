@@ -45,7 +45,7 @@ class StreamClient(threading.Thread):
         self._stop_event = threading.Event()
 
     # ---------- 握手 ----------
-    def handshake(self, timeout: float = C.CONFIG_TIMEOUT) -> StreamConfig:
+    def handshake(self, timeout: float = C.CONFIG_TIMEOUT, ack_payload: bytes = b"") -> StreamConfig:
         self._client.connect(timeout)
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -53,7 +53,7 @@ class StreamClient(threading.Thread):
             packet_type, _flags, payload = self._client.read_packet(remaining)
             if packet_type == C.PKT_CONFIG:
                 self.config = StreamConfig.from_json(payload)
-                self._client.send(build_packet(C.PKT_ACK))
+                self._client.send(build_packet(C.PKT_ACK, ack_payload))
                 LOG.info("握手成功: %s %dx%d", self.config.mode, self.config.width, self.config.height)
                 return self.config
             if packet_type == C.PKT_ERROR:
@@ -145,6 +145,15 @@ class StreamClient(threading.Thread):
     def send_clipboard(self, text: str) -> bool:
         try:
             self._client.send(build_clipboard(0, text))
+            return True
+        except (StreamError, OSError):
+            return False
+
+    def request_config(self, **params) -> bool:
+        """请求服务端调整采集参数（截图通道支持 width/height/workers）。"""
+        try:
+            payload = json.dumps(params).encode("utf-8")
+            self._client.send(build_packet(C.PKT_CONFIG, payload))
             return True
         except (StreamError, OSError):
             return False

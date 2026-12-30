@@ -9,6 +9,7 @@ from tkinter import ttk
 
 from ..core import constants as C
 from ..core.logger import get_logger
+from .theme import theme
 
 LOG = get_logger("quick")
 
@@ -16,6 +17,7 @@ LOG = get_logger("quick")
 class QuickPanel(tk.Toplevel):
     def __init__(self, master, session, inspector, on_screenshot=None):
         super().__init__(master)
+        self.configure(bg=theme.color("bg"))
         self.session = session
         self.inspector = inspector
         self.on_screenshot = on_screenshot
@@ -69,7 +71,7 @@ class QuickPanel(tk.Toplevel):
         ttk.Checkbutton(box3, text="保持常亮（避免自动息屏）", variable=self.keep_on_var,
                         command=self._toggle_keep_on).grid(row=3, column=0, columnspan=3,
                                                            sticky="w", padx=4, pady=(8, 0))
-        self.hint = ttk.Label(self, text="", foreground="#777777")
+        self.hint = ttk.Label(self, text="", style="Muted.TLabel")
         self.hint.pack(anchor="w", padx=12)
 
     # ---------- 数据 ----------

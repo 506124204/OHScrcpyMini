@@ -33,6 +33,6 @@ if errorlevel 1 (
 
 if exist "%SDK%\llvm\bin\llvm-strip.exe" "%SDK%\llvm\bin\llvm-strip.exe" "%OUT%\ohscrcpy_mini_server"
 echo built=%DATE% %TIME%> "%OUT%\version.txt"
-echo server=v1.1.0>> "%OUT%\version.txt"
+echo server=v1.0.0>> "%OUT%\version.txt"
 echo [OK] output: %OUT%\ohscrcpy_mini_server
 endlocal

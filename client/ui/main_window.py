@@ -11,6 +11,7 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from ..core import constants as C
+from ..core import settings
 from ..core.logger import get_logger
 from ..core.session_manager import SessionManager, SessionState
 from ..features.clipboard_image import copy_image_to_clipboard
@@ -23,6 +24,7 @@ from .info_center import InfoCenter
 from .package_dialog import PackageDialog
 from .quick_panel import QuickPanel
 from .status_bar import StatusBar
+from .theme import config_path, theme
 from .toolbar import Toolbar
 from .video_canvas import VideoCanvas
 
@@ -41,6 +43,9 @@ except Exception:  # pragma: no cover - 环境缺失时降级为按钮操作
 class MainWindow(_BASE_WINDOW):
     def __init__(self):
         super().__init__()
+        theme.load()
+        theme.apply(self)
+        theme.subscribe(self._on_theme_changed)
         self.title(f"{C.APP_NAME} {C.APP_VERSION}")
         self.geometry("1180x760")
         self.minsize(960, 640)
@@ -49,7 +54,8 @@ class MainWindow(_BASE_WINDOW):
         self.devices = []
         self.current_sn = None
         self.tabs = {}
-        self.recording = False
+        self.recording_session = None
+        self.fps_mode = settings.get("fps_mode", C.FPS_MODE_AUTO)
         self.inspector = DeviceInspector(self.sessions.manager)
         self.perf = PerfMonitor(self.sessions.manager.hdc_path)
         self.perf.start()
@@ -101,7 +107,7 @@ class MainWindow(_BASE_WINDOW):
         ttk.Button(buttons, text="断开", command=self._disconnect_selected).pack(side="left")
 
         ttk.Label(left, text="提示: 直接点连接可连全部设备，或勾选多选指定设备，最多 4 台",
-                  wraplength=280, foreground="#666666").pack(anchor="w", pady=(8, 0))
+                  wraplength=280, style="Muted.TLabel").pack(anchor="w", pady=(8, 0))
 
         right = ttk.Frame(container)
         right.pack(side="left", fill="both", expand=True, padx=6, pady=6)
@@ -144,8 +150,8 @@ class MainWindow(_BASE_WINDOW):
                 pass
 
     def _build_menu(self):
-        menu = tk.Menu(self)
-        device_menu = tk.Menu(menu, tearoff=False)
+        menu = self._new_menu(self)
+        device_menu = self._new_menu(menu)
         device_menu.add_command(label="刷新设备", command=self._refresh_devices)
         device_menu.add_command(label="连接所选", command=self._connect_selected)
         device_menu.add_command(label="断开所选", command=self._disconnect_selected)
@@ -153,16 +159,24 @@ class MainWindow(_BASE_WINDOW):
         device_menu.add_command(label="重启设备", command=self._reboot)
         menu.add_cascade(label="设备", menu=device_menu)
 
-        feature_menu = tk.Menu(menu, tearoff=False)
+        feature_menu = self._new_menu(menu)
         feature_menu.add_command(label="截图", command=self._screenshot)
         feature_menu.add_command(label="截图到剪贴板", command=self._copy_screenshot)
         feature_menu.add_command(label="开始/停止录屏", command=self._toggle_record)
+        fps_menu = self._new_menu(feature_menu)
+        self.fps_var = tk.StringVar(value=self.fps_mode)
+        for mode, label in ((C.FPS_MODE_SAVER, "省电（约11fps）"),
+                            (C.FPS_MODE_AUTO, "均衡（自动）"),
+                            (C.FPS_MODE_SMOOTH, "流畅（约25fps）")):
+            fps_menu.add_radiobutton(label=label, value=mode, variable=self.fps_var,
+                                     command=lambda m=mode: self._set_fps_mode(m))
+        feature_menu.add_cascade(label="流畅度", menu=fps_menu)
         feature_menu.add_command(label="应用管理", command=self._open_apps)
         feature_menu.add_command(label="安装 HAP", command=self._install_hap)
         feature_menu.add_command(label="推送文件", command=self._push_files)
         menu.add_cascade(label="功能", menu=feature_menu)
 
-        info_menu = tk.Menu(menu, tearoff=False)
+        info_menu = self._new_menu(menu)
         info_menu.add_command(label="设备信息", command=lambda: self._open_info("device"))
         info_menu.add_command(label="网络信息", command=lambda: self._open_info("network"))
         info_menu.add_command(label="网络诊断", command=lambda: self._open_info("diagnose"))
@@ -173,7 +187,18 @@ class MainWindow(_BASE_WINDOW):
         info_menu.add_checkbutton(label="群控（多设备同步操作）", command=self._toggle_group)
         menu.add_cascade(label="信息与工具", menu=info_menu)
 
-        help_menu = tk.Menu(menu, tearoff=False)
+        appearance_menu = self._new_menu(menu)
+        self.theme_var = tk.StringVar(value=theme.name)
+        appearance_menu.add_radiobutton(label="深色", value="dark", variable=self.theme_var,
+                                        command=lambda: self._set_theme("dark"))
+        appearance_menu.add_radiobutton(label="浅色", value="light", variable=self.theme_var,
+                                        command=lambda: self._set_theme("light"))
+        appearance_menu.add_separator()
+        appearance_menu.add_command(label="编辑颜色配置…", command=self._edit_theme_config)
+        appearance_menu.add_command(label="重新加载主题", command=self._reload_theme)
+        menu.add_cascade(label="外观", menu=appearance_menu)
+
+        help_menu = self._new_menu(menu)
         help_menu.add_command(label="关于", command=lambda: messagebox.showinfo(
             "关于",
             f"{C.APP_NAME} {C.APP_VERSION}\nOpenHarmony 投屏与设备管理\n\n"
@@ -182,6 +207,44 @@ class MainWindow(_BASE_WINDOW):
         self.configure(menu=menu)
         # 画面获得焦点时 Ctrl+V 把 PC 剪贴板文本粘贴到设备当前输入框
         self.bind_all("<Control-v>", self._on_paste)
+
+    def _new_menu(self, parent):
+        menu = tk.Menu(parent, tearoff=False)
+        theme.style_menu(menu)
+        return menu
+
+    def _set_theme(self, name: str):
+        theme.set(name)
+        self.theme_var.set(theme.name)
+
+    def _on_theme_changed(self):
+        # tk.Menu 不跟随 ttk 样式，切换主题后延时重建菜单套用新配色
+        self.after(10, self._build_menu)
+
+    def _edit_theme_config(self):
+        theme.save()
+        try:
+            os.startfile(config_path())
+        except OSError:
+            messagebox.showwarning("主题配置", f"无法打开配置文件：\n{config_path()}")
+
+    def _reload_theme(self):
+        theme.load()
+        self.theme_var.set(theme.name)
+        theme.refresh()
+
+    def _set_fps_mode(self, mode: str):
+        """流畅度档位：调整截图并发数，并限制客户端渲染帧率。"""
+        settings.set("fps_mode", mode)
+        self.fps_mode = mode
+        render_fps = C.FPS_MODE_RENDER.get(mode, 30)
+        for session in self.sessions.sessions():
+            session.set_fps_mode(mode)
+        for _frame, canvas in self.tabs.values():
+            canvas.set_fps_limit(render_fps)
+        self.status.set_hint(
+            f"流畅度: {C.FPS_MODE_LABELS.get(mode, mode)}"
+            f"（采集 {C.FPS_MODE_WORKERS.get(mode, 3)} 路）")
 
     # ---------- 设备 ----------
     def _refresh_devices(self):
@@ -268,6 +331,7 @@ class MainWindow(_BASE_WINDOW):
             session = self.sessions.get(sn)
             if session is None:
                 continue
+            self._drop_recording(sn)
             self.sessions.close_session(sn)
             self._remove_tab(sn)
         self._update_toolbar()
@@ -276,6 +340,7 @@ class MainWindow(_BASE_WINDOW):
     def _add_tab(self, session):
         frame = ttk.Frame(self.notebook)
         canvas = VideoCanvas(frame, session)
+        canvas.set_fps_limit(C.FPS_MODE_RENDER.get(self.fps_mode, 30))
         canvas.pack(fill="both", expand=True)
         canvas.bind("<Key>", self._on_canvas_key)
         self.notebook.add(frame, text=session.device.display_name)
@@ -332,7 +397,7 @@ class MainWindow(_BASE_WINDOW):
         session = self.sessions.get(sn)
         if session is None:
             return
-        menu = tk.Menu(self, tearoff=False)
+        menu = self._new_menu(self)
         menu.add_command(label=f"关闭连接 {session.device.display_name}",
                          command=lambda: self._close_session(sn))
         menu.add_command(label="打开信息中心",
@@ -351,6 +416,7 @@ class MainWindow(_BASE_WINDOW):
     def _close_session(self, sn: str):
         session = self.sessions.get(sn)
         name = session.device.display_name if session is not None else sn
+        self._drop_recording(sn)
         self.sessions.close_session(sn)
         self._remove_tab(sn)
         self.perf.unwatch(sn)
@@ -359,6 +425,7 @@ class MainWindow(_BASE_WINDOW):
 
     def _close_all_sessions(self):
         for sn in list(self.tabs.keys()):
+            self._drop_recording(sn)
             self.sessions.close_session(sn)
             self._remove_tab(sn)
             self.perf.unwatch(sn)
@@ -515,22 +582,40 @@ class MainWindow(_BASE_WINDOW):
         return "剪贴板写入失败"
 
     def _toggle_record(self):
+        if self.recording_session is not None:
+            self._stop_recording()
+            return
         session = self._current_session()
         if session is None:
             return
-        if not self.recording:
-            directory = os.path.join(os.getcwd(), "recordings")
-            path = os.path.join(directory, f"record_{session.device.sn[-6:]}_"
-                                          f"{datetime.now():%Y%m%d_%H%M%S}.mp4")
-            if session.start_recording(path):
-                self.recording = True
-                self.status.set_hint(f"录屏中: {path}")
-            else:
-                messagebox.showwarning("录屏", "无法开始录屏（缺少 PyAV？）")
+        directory = os.path.join(os.getcwd(), "recordings")
+        path = os.path.join(directory, f"record_{session.device.sn[-6:]}_"
+                                      f"{datetime.now():%Y%m%d_%H%M%S}.mp4")
+        if session.start_recording(path):
+            self.recording_session = session
+            self._set_recording_ui(True)
+            self.status.set_hint(f"● 录屏中: {path}")
         else:
+            messagebox.showwarning("录屏", "无法开始录屏（缺少 PyAV？）")
+
+    def _stop_recording(self):
+        session, self.recording_session = self.recording_session, None
+        if session is not None:
             session.stop_recording()
-            self.recording = False
-            self.status.set_hint("录屏已停止")
+        self._set_recording_ui(False)
+        self.status.set_hint("录屏已停止")
+
+    def _set_recording_ui(self, active: bool):
+        """录屏中把工具栏按钮改成红色“停止录屏”，结束后还原。"""
+        self.toolbar.set_text("录屏", "停止录屏" if active else "录屏")
+        self.toolbar.set_style("录屏", "Danger.TButton" if active else "TButton")
+
+    def _drop_recording(self, sn: str):
+        """会话关闭时复位录屏状态（录制器由会话自身停止）。"""
+        session = self.recording_session
+        if session is not None and session.device.sn == sn:
+            self.recording_session = None
+            self._set_recording_ui(False)
 
     def _toggle_clipboard(self):
         if self.clipboard_sync.enabled:
@@ -705,6 +790,8 @@ class MainWindow(_BASE_WINDOW):
 
     def _on_close(self):
         try:
+            if self.recording_session is not None:
+                self._stop_recording()
             self.clipboard_sync.stop()
             self.perf.stop()
             self.sessions.close_all()

@@ -11,6 +11,7 @@ from tkinter import filedialog, scrolledtext, ttk
 
 from ..core.logger import get_logger
 from ..features.device_inspector import format_device_info, format_network_info
+from .theme import theme
 
 LOG = get_logger("infocenter")
 
@@ -31,6 +32,7 @@ class InfoCenter(tk.Toplevel):
 
     def __init__(self, master, session, inspector, start_tab: str = "device"):
         super().__init__(master)
+        self.configure(bg=theme.color("bg"))
         self.session = session
         self.inspector = inspector
         self.title(f"信息中心 - {session.device.display_name}")
@@ -76,6 +78,7 @@ class InfoCenter(tk.Toplevel):
     @staticmethod
     def _make_text(parent) -> scrolledtext.ScrolledText:
         text = scrolledtext.ScrolledText(parent, wrap="word", height=10)
+        theme.style_text(text)
         text.pack(fill="both", expand=True)
         return text
 
@@ -93,7 +96,7 @@ class InfoCenter(tk.Toplevel):
         bar = ttk.Frame(frame)
         bar.pack(fill="x")
         ttk.Button(bar, text="刷新", command=self._load_device).pack(side="left")
-        ttk.Label(bar, text="数据来自设备 dump 命令", foreground="#777777").pack(
+        ttk.Label(bar, text="数据来自设备 dump 命令", style="Muted.TLabel").pack(
             side="left", padx=8)
         self.device_text = self._make_text(frame)
 
@@ -118,7 +121,7 @@ class InfoCenter(tk.Toplevel):
         self.address_var = tk.StringVar()
         ttk.Entry(wireless, textvariable=self.address_var, width=24).pack(side="left", padx=6)
         ttk.Button(wireless, text="连接", command=self._connect_wireless).pack(side="left")
-        self.wireless_hint = ttk.Label(frame, text="", foreground="#777777")
+        self.wireless_hint = ttk.Label(frame, text="", style="Muted.TLabel")
         self.wireless_hint.pack(anchor="w", pady=(4, 0))
 
     def _load_network(self):
@@ -249,7 +252,7 @@ class InfoCenter(tk.Toplevel):
         ttk.Button(row, text="导出", command=self._export_log).pack(side="left", padx=6)
 
         self.log_text = self._make_text(frame)
-        self.log_hint = ttk.Label(frame, text="", foreground="#777777")
+        self.log_hint = ttk.Label(frame, text="", style="Muted.TLabel")
         self.log_hint.pack(anchor="w", pady=(4, 0))
 
     def _log_command(self) -> str:

@@ -52,6 +52,7 @@ class VideoCanvas(tk.Canvas):
         self._last_swipe = None
         self._last_swipe_time = 0.0
         self._device_size = (1280, 720)
+        self._tick_interval = 33
         self.bind("<Configure>", lambda _event: self._redraw())
         self.bind("<ButtonPress-1>", self._on_press)
         self.bind("<B1-Motion>", self._on_drag)
@@ -66,6 +67,10 @@ class VideoCanvas(tk.Canvas):
             self.delete(self._image_item)
             self._image_item = None
 
+    def set_fps_limit(self, fps: int):
+        """限制画面刷新频率（省电档用），最低 1fps。"""
+        self._tick_interval = max(1, int(1000 / max(1, fps)))
+
     def _tick(self):
         if self.session is not None:
             image, seq = self.session.get_frame()
@@ -73,7 +78,7 @@ class VideoCanvas(tk.Canvas):
                 self._last_seq = seq
                 self._device_size = image.size
                 self._render(image)
-        self.after(33, self._tick)
+        self.after(self._tick_interval, self._tick)
 
     def _redraw(self):
         if self._photo is not None:
@@ -88,7 +93,8 @@ class VideoCanvas(tk.Canvas):
         target = (target_width, target_height)
         self._rect = (offset_x, offset_y, target[0], target[1])
 
-        resized = image if target == (image_width, image_height) else image.resize(target)
+        resized = image if target == (image_width, image_height) else image.resize(
+            target, Image.Resampling.BILINEAR)
         self._photo_image = resized
         self._photo = ImageTk.PhotoImage(resized)
         if self._image_item is None:

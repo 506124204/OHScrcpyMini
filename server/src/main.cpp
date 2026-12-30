@@ -22,7 +22,7 @@ using namespace mini;
 
 namespace {
 
-constexpr const char *kVersion = "v1.1.0";
+constexpr const char *kVersion = "v1.0.0";
 constexpr const char *kDefaultLog = "/data/local/tmp/ohscrcpy_mini/server.log";
 constexpr const char *kWorkDir = "/data/local/tmp/ohscrcpy_mini";
 
@@ -37,6 +37,8 @@ struct Options {
     std::string logPath = kDefaultLog;
     bool snapshotOnly = false;
     bool portSpecified = false;
+    // 截图通道并发抓帧数，多路并行可显著提升帧率
+    int jpegWorkers = 3;
 };
 
 std::atomic<bool> g_stop{false};
@@ -62,6 +64,7 @@ void PrintUsage()
             "  -a, --audio <on|off>     音频开关，默认 on\n"
             "  -s, --audio-source <inner|mic|both>  音频源，默认 inner\n"
             "  -m, --mode <h264|probe|snapshot>  采集模式，默认 probe\n"
+            "  -j, --jpeg-workers <n>   截图通道并发数（1..4），默认 3\n"
             "  -l, --log <path>         日志路径\n"
             "  -h, --help               显示帮助\n",
             kVersion);
@@ -128,6 +131,11 @@ bool ParseArgs(int argc, char **argv, Options *options)
                 return false;
             }
             options->logPath = value;
+        } else if (arg == "-j" || arg == "--jpeg-workers") {
+            if (!NextArg(argc, argv, &i, &value)) {
+                return false;
+            }
+            options->jpegWorkers = atoi(value.c_str());
         } else if (arg == "-h" || arg == "--help") {
             PrintUsage();
             exit(0);
@@ -138,12 +146,24 @@ bool ParseArgs(int argc, char **argv, Options *options)
     if (options->width <= 0 || options->height <= 0 || options->fps <= 0 || options->bitrate <= 0) {
         return false;
     }
+    if (options->jpegWorkers < 1) {
+        options->jpegWorkers = 1;
+    }
+    if (options->jpegWorkers > 4) {
+        options->jpegWorkers = 4;
+    }
     return true;
 }
 
 std::string BuildConfigJson(const Options &options, const char *audioCodec, const char *mode,
-                            bool audioEnabled)
+                            bool audioEnabled, int width = -1, int height = -1)
 {
+    if (width <= 0) {
+        width = options.width;
+    }
+    if (height <= 0) {
+        height = options.height;
+    }
     char buffer[1024] = {0};
     snprintf(buffer, sizeof(buffer),
              "{\"width\":%d,\"height\":%d,\"fps\":%d,\"codec\":\"h264\",\"bitrate\":%d,"
@@ -151,10 +171,73 @@ std::string BuildConfigJson(const Options &options, const char *audioCodec, cons
              "\"audioSampleRate\":48000,\"audioChannels\":2,\"audioBitrate\":128000,"
              "\"audioSource\":\"%s\",\"clipboardEnabled\":%s,\"displayId\":0,"
              "\"serverVersion\":\"%s\"}",
-             options.width, options.height, options.fps, options.bitrate, mode,
+             width, height, options.fps, options.bitrate, mode,
              audioEnabled ? "true" : "false", audioCodec, options.audioSource.c_str(),
              ClipboardSupported() ? "true" : "false", kVersion);
     return std::string(buffer);
+}
+
+// 从客户端下发的简易 JSON 中取整数字段（只用于 width/height/workers）
+int JsonInt(const std::string &json, const char *key, int fallback)
+{
+    std::string token = std::string("\"") + key + "\"";
+    size_t pos = json.find(token);
+    if (pos == std::string::npos) {
+        return fallback;
+    }
+    pos = json.find(':', pos + token.size());
+    if (pos == std::string::npos) {
+        return fallback;
+    }
+    ++pos;
+    while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t')) {
+        ++pos;
+    }
+    char *end = nullptr;
+    long value = strtol(json.c_str() + pos, &end, 10);
+    if (end == json.c_str() + pos) {
+        return fallback;
+    }
+    return static_cast<int>(value);
+}
+
+// 应用客户端的画质请求：截图通道分辨率与并发数
+bool ApplyTune(const std::vector<uint8_t> &payload, Options *options)
+{
+    if (payload.empty()) {
+        return false;
+    }
+    std::string json(payload.begin(), payload.end());
+    bool changed = false;
+    int width = JsonInt(json, "width", -1);
+    int height = JsonInt(json, "height", -1);
+    int workers = JsonInt(json, "workers", -1);
+    if (width >= 320 && width <= 1920 && height >= 240 && height <= 1200) {
+        if (width != options->width || height != options->height) {
+            options->width = width;
+            options->height = height;
+            changed = true;
+        }
+    }
+    if (workers >= 1 && workers <= 4 && workers != options->jpegWorkers) {
+        options->jpegWorkers = workers;
+        changed = true;
+    }
+    return changed;
+}
+
+CaptureOptions ToCaptureOptions(const Options &options)
+{
+    CaptureOptions captureOptions;
+    captureOptions.width = options.width;
+    captureOptions.height = options.height;
+    captureOptions.fps = options.fps;
+    captureOptions.bitrate = options.bitrate;
+    captureOptions.audioEnabled = options.audio;
+    captureOptions.audioSource = options.audioSource;
+    captureOptions.snapshotOnly = options.snapshotOnly;
+    captureOptions.jpegWorkers = options.jpegWorkers;
+    return captureOptions;
 }
 
 std::string BuildStatsJson(int64_t videoDelta, int64_t audioDelta, const Sender &sender)
@@ -200,7 +283,7 @@ int ReadPacket(int fd, uint8_t *type, std::vector<uint8_t> *payload, int timeout
 }
 
 // 返回进程退出码：0 正常会话结束；2/3/4/5 需要客户端降级
-int HandleClient(int fd, const Options &options, bool hasEncoder)
+int HandleClient(int fd, Options options, bool hasEncoder)
 {
     Sender sender(fd);
     sender.Start();
@@ -267,15 +350,13 @@ int HandleClient(int fd, const Options &options, bool hasEncoder)
         return 0;
     }
     LOG_I("Main", "收到 ACK，启动采集");
+    // 客户端可在 ACK 负载里带上期望分辨率与截图并发数
+    if (ApplyTune(payload, &options)) {
+        LOG_I("Main", "应用客户端画质请求: %dx%d, 并发=%d", options.width, options.height,
+              options.jpegWorkers);
+    }
 
-    CaptureOptions captureOptions;
-    captureOptions.width = options.width;
-    captureOptions.height = options.height;
-    captureOptions.fps = options.fps;
-    captureOptions.bitrate = options.bitrate;
-    captureOptions.audioEnabled = options.audio;
-    captureOptions.audioSource = options.audioSource;
-    captureOptions.snapshotOnly = options.snapshotOnly;
+    CaptureOptions captureOptions = ToCaptureOptions(options);
 
     int startCode = capture.Start(captureOptions);
     if (startCode != 0) {
@@ -298,7 +379,9 @@ int HandleClient(int fd, const Options &options, bool hasEncoder)
     LOG_I("Main", "采集通道: %s, 音频: %s", capture.PipelineName(),
           capture.IsPcmAudio() ? "pcm" : (capture.IsJpegMode() ? "off" : "aac"));
     if (capture.IsJpegMode()) {
-        sender.PushConfig(BuildConfigJson(options, "none", "jpeg", false), kFlagConfigChanged);
+        sender.PushConfig(BuildConfigJson(options, "none", "jpeg", false, capture.JpegWidth(),
+                                          capture.JpegHeight()),
+                          kFlagConfigChanged);
     } else if (capture.IsPcmAudio()) {
         sender.PushConfig(BuildConfigJson(options, "pcm_s16le", "h264", options.audio),
                           kFlagConfigChanged);
@@ -323,6 +406,28 @@ int HandleClient(int fd, const Options &options, bool hasEncoder)
                 uint32_t hash = ReadU32(payload.data() + 1);
                 ClipboardSet(text);
                 sender.PushClipboardAck(hash);
+            } else if (type == kPktConfig) {
+                // 运行中调整截图通道画质：仅截图模式可无感重启采集
+                Options tuned = options;
+                if (!capture.IsJpegMode()) {
+                    LOG_I("Main", "当前通道为 %s，忽略画质调整请求", capture.PipelineName());
+                } else if (ApplyTune(payload, &tuned)) {
+                    Options previous = options;
+                    options = tuned;
+                    capture.Stop();
+                    if (capture.Start(ToCaptureOptions(options)) != 0 || !capture.IsJpegMode()) {
+                        LOG_E("Main", "画质重配置失败，回退到 %dx%d", previous.width, previous.height);
+                        options = previous;
+                        capture.Start(ToCaptureOptions(options));
+                    }
+                    if (capture.IsJpegMode()) {
+                        sender.PushConfig(BuildConfigJson(options, "none", "jpeg", false,
+                                                          capture.JpegWidth(), capture.JpegHeight()),
+                                          kFlagConfigChanged);
+                        LOG_I("Main", "画质重配置完成: %dx%d, 并发=%d", capture.JpegWidth(),
+                              capture.JpegHeight(), options.jpegWorkers);
+                    }
+                }
             }
         }
 

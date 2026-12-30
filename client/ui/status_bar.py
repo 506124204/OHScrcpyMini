@@ -23,11 +23,11 @@ class StatusBar(ttk.Frame):
         ttk.Separator(self, orient="vertical").grid(row=0, column=3, sticky="ns", padx=8)
         ttk.Label(self, textvariable=self.stats_var).grid(row=0, column=4, sticky="w")
         ttk.Separator(self, orient="vertical").grid(row=0, column=5, sticky="ns", padx=8)
-        ttk.Label(self, textvariable=self.hint_var, foreground="#555555").grid(
+        ttk.Label(self, textvariable=self.hint_var, style="Muted.TLabel").grid(
             row=0, column=6, sticky="w")
         self.columnconfigure(6, weight=1)
         ttk.Separator(self, orient="vertical").grid(row=0, column=7, sticky="ns", padx=8)
-        ttk.Label(self, text=AUTHOR, foreground="#888888").grid(row=0, column=8, sticky="e")
+        ttk.Label(self, text=AUTHOR, style="Muted.TLabel").grid(row=0, column=8, sticky="e")
 
     def set_device(self, text: str):
         self.device_var.set(text)

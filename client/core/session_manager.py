@@ -3,6 +3,7 @@
 
 """多设备会话管理：连接、降级、输入与控制。"""
 
+import json
 import os
 import socket
 import threading
@@ -10,6 +11,7 @@ import time
 from enum import Enum
 
 from . import constants as C
+from . import settings
 from .audio_player import AudioPlayer
 from .decoder import H264Decoder, decode_jpeg
 from .device_manager import DeviceInfo, DeviceManager
@@ -60,10 +62,14 @@ class DeviceSession:
         self.audio_available = False
         self.clipboard_supported = True
         self.clipboard_enabled = False
+        # 流畅度档位：auto 自动调节，saver/smooth 固定并发数
+        self.fps_mode = settings.get("fps_mode", C.FPS_MODE_AUTO)
 
         self._stream = None
         self._snapshot = None
         self._forward_remote = None
+        # 当前生效的截图通道画质请求（width/height/workers），供自动调节对比
+        self._capture_request = {}
         self._decoder = H264Decoder()
         self.audio = AudioPlayer()
         self.recorder = None
@@ -122,6 +128,8 @@ class DeviceSession:
         if self._forward_remote is not None:
             self.manager.remove_port_forwarding(self.device.sn, self.local_port, self._forward_remote)
             self._forward_remote = None
+        # 截图通道按设备原生分辨率协商，由服务端并发抓帧提升流畅度
+        overrides = self._snapshot_request() if remote_port == C.DEVICE_PORT_SNAPSHOT else None
         client = None
         config = None
         last_error = "端口转发失败"
@@ -131,7 +139,7 @@ class DeviceSession:
                 continue
             self.local_port = port
             self._forward_remote = remote_port
-            ok, detail, client, config = self._handshake(port, remote_port)
+            ok, detail, client, config = self._handshake(port, remote_port, overrides)
             if ok:
                 break
             last_error = detail
@@ -144,14 +152,17 @@ class DeviceSession:
         # 这里以客户端收到的最新配置为准，避免被握手时的初始配置覆盖。
         self.config = client.config or config
         self.mode = self.config.mode or expected_mode
+        self._capture_request = dict(overrides) if overrides else {}
         self._update_input_mapping()
         if self.audio_enabled and config.audio_enabled and config.audio_codec not in ("none", ""):
             self.audio_available = self.audio.start(
                 config.audio_codec, config.audio_sample_rate, config.audio_channels)
         LOG.info("%s 连接成功: %s %dx%d", self.device.sn, self.mode, config.width, config.height)
+        if overrides is not None and self.mode == C.MODE_JPEG:
+            threading.Thread(target=self._auto_tune, daemon=True).start()
         return True, "ok", self.mode
 
-    def _handshake(self, port: int, remote_port: int):
+    def _handshake(self, port: int, remote_port: int, overrides: dict = None):
         """在已转发的本地端口上完成握手与首帧等待。"""
         client = StreamClient(
             port,
@@ -165,7 +176,8 @@ class DeviceSession:
             on_closed=self._on_closed,
         )
         try:
-            config = client.handshake(C.CONFIG_TIMEOUT)
+            ack_payload = json.dumps(overrides).encode("utf-8") if overrides else b""
+            config = client.handshake(C.CONFIG_TIMEOUT, ack_payload=ack_payload)
         except (StreamError, OSError) as exc:
             LOG.info("握手失败 %s:%s (%s)", self.device.sn, remote_port, exc)
             client.close()
@@ -219,6 +231,90 @@ class DeviceSession:
         self._scale_y = 1.0
         self._set_state(SessionState.SNAPSHOT)
         return True, "本地截图模式", C.MODE_SNAPSHOT
+
+    # ---------- 画质协商 ----------
+    @staticmethod
+    def _fit_capture_size(width: int, height: int,
+                          max_width: int = C.MAX_CAPTURE_WIDTH,
+                          max_height: int = C.MAX_CAPTURE_HEIGHT):
+        """把分辨率等比缩放进上限内，并取偶数尺寸，避免画面变形。"""
+        scale = min(1.0, max_width / max(1, width), max_height / max(1, height))
+        return (max(2, int(width * scale) // 2 * 2), max(2, int(height * scale) // 2 * 2))
+
+    def _target_capture_size(self):
+        native = self.manager.get_screen_size(
+            self.device.sn, (self.config.width or 1280, self.config.height or 720))
+        return self._fit_capture_size(*native)
+
+    def _fallback_capture_size(self):
+        """帧率过低时的降级分辨率：保持宽高比，上限 1280x720。"""
+        native = self.manager.get_screen_size(
+            self.device.sn, (self.config.width or 1280, self.config.height or 720))
+        return self._fit_capture_size(native[0], native[1], 1280, 720)
+
+    def _snapshot_request(self):
+        width, height = self._target_capture_size()
+        workers = C.FPS_MODE_WORKERS.get(self.fps_mode, C.SNAPSHOT_DEFAULT_WORKERS)
+        return {"width": width, "height": height, "workers": workers}
+
+    def set_fps_mode(self, mode: str):
+        """切换流畅度档位；截图会话会立即重启采集，其它通道忽略。"""
+        if mode not in C.FPS_MODES or mode == self.fps_mode:
+            return
+        self.fps_mode = mode
+        if self.mode == C.MODE_H264 or self._stream is None:
+            return  # H.264 通道的帧率由服务端编码器决定
+        width = self.config.width or 1280
+        height = self.config.height or 720
+        workers = C.FPS_MODE_WORKERS.get(mode, C.SNAPSHOT_DEFAULT_WORKERS)
+        request = {"width": width, "height": height, "workers": workers}
+        if self._stream.request_config(**request):
+            self._capture_request = request
+            LOG.info("%s 流畅度切换: %s（并发 %d）", self.device.sn,
+                     C.FPS_MODE_LABELS.get(mode, mode), workers)
+
+    def _auto_tune(self):
+        """连接后按实测帧率自动调节截图通道的分辨率与并发数。"""
+        stream = self._stream
+        if stream is None:
+            return
+        if self.fps_mode != C.FPS_MODE_AUTO:
+            return  # 用户指定了档位，不再自动改动
+        target = self._target_capture_size()
+        for _ in range(3):
+            time.sleep(2.5)
+            if self._stop_event.is_set() or self._stream is not stream:
+                return
+            start_seq, started = self._frame_seq, time.time()
+            time.sleep(2.5)
+            if self._stop_event.is_set() or self._stream is not stream:
+                return
+            fps = (self._frame_seq - start_seq) / max(0.5, time.time() - started)
+            request = self._tune_request(fps, target)
+            if request is None:
+                return
+            if not self._stream.request_config(**request):
+                return
+            self._capture_request = request
+            LOG.info("%s 自动画质调整: 实测 %.1f fps -> %s", self.device.sn, fps, request)
+
+    def _tune_request(self, fps: float, target):
+        width, height = self.config.width, self.config.height
+        workers = int(self._capture_request.get("workers", C.SNAPSHOT_DEFAULT_WORKERS))
+        if fps < 6:
+            fallback = self._fallback_capture_size()
+            if width > fallback[0] or height > fallback[1]:
+                return {"width": fallback[0], "height": fallback[1],
+                        "workers": C.SNAPSHOT_MAX_WORKERS}
+            if workers < C.SNAPSHOT_MAX_WORKERS:
+                return {"width": width, "height": height, "workers": C.SNAPSHOT_MAX_WORKERS}
+            return None
+        if fps < 10 and workers < C.SNAPSHOT_MAX_WORKERS:
+            return {"width": width, "height": height, "workers": C.SNAPSHOT_MAX_WORKERS}
+        if fps > 16 and (width, height) != target:
+            return {"width": target[0], "height": target[1],
+                    "workers": C.SNAPSHOT_DEFAULT_WORKERS}
+        return None
 
     # ---------- 回调 ----------
     def _on_config(self, config: StreamConfig):

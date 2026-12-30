@@ -115,10 +115,16 @@ bool RunSnapshotCommand(const std::string &path, int width, int height)
             dup2(fd, STDERR_FILENO);
             close(fd);
         }
-        std::string widthText = std::to_string(width);
-        std::string heightText = std::to_string(height);
-        execl("/bin/snapshot_display", "snapshot_display", "-f", path.c_str(), "-w",
-              widthText.c_str(), "-h", heightText.c_str(), static_cast<char *>(nullptr));
+        if (width > 0 && height > 0) {
+            std::string widthText = std::to_string(width);
+            std::string heightText = std::to_string(height);
+            execl("/bin/snapshot_display", "snapshot_display", "-f", path.c_str(), "-w",
+                  widthText.c_str(), "-h", heightText.c_str(), static_cast<char *>(nullptr));
+        } else {
+            // 不传宽高时 snapshot_display 输出设备原生分辨率
+            execl("/bin/snapshot_display", "snapshot_display", "-f", path.c_str(),
+                  static_cast<char *>(nullptr));
+        }
         _exit(127);
     }
     int status = 0;
@@ -130,6 +136,44 @@ bool RunSnapshotCommand(const std::string &path, int width, int height)
         return false;
     }
     return true;
+}
+
+// 从 JPEG 的 SOF 段解析实际宽高，用于原生分辨率下回填 CONFIG
+bool ReadJpegSize(const std::vector<uint8_t> &data, int *width, int *height)
+{
+    size_t pos = 2;
+    while (pos + 9 < data.size()) {
+        if (data[pos] != 0xFF) {
+            ++pos;
+            continue;
+        }
+        uint8_t marker = data[pos + 1];
+        if (marker == 0xD8 || marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) {
+            pos += 2;
+            continue;
+        }
+        if (marker == 0xD9 || marker == 0xDA) {
+            break;
+        }
+        size_t segment = (static_cast<size_t>(data[pos + 2]) << 8) | data[pos + 3];
+        if (segment < 2) {
+            break;
+        }
+        bool sof = (marker >= 0xC0 && marker <= 0xC3) || (marker >= 0xC5 && marker <= 0xC7) ||
+                   (marker >= 0xC9 && marker <= 0xCB) || (marker >= 0xCD && marker <= 0xCF);
+        if (sof && pos + 8 < data.size()) {
+            int h = (static_cast<int>(data[pos + 5]) << 8) | data[pos + 6];
+            int w = (static_cast<int>(data[pos + 7]) << 8) | data[pos + 8];
+            if (w > 0 && h > 0) {
+                *width = w;
+                *height = h;
+                return true;
+            }
+            return false;
+        }
+        pos += 2 + segment;
+    }
+    return false;
 }
 
 bool ReadFileAll(const std::string &path, std::vector<uint8_t> *out)
@@ -316,7 +360,12 @@ void Capture::SetSinks(VideoSink video, AudioSink audio, ErrorSink error, JpegSi
 
 int Capture::Start(const CaptureOptions &options)
 {
+    if (!jpegThreads_.empty()) {
+        // 运行中重配置：先让旧截图线程退出
+        Stop();
+    }
     options_ = options;
+    pipeline_ = 0;
 
     if (options_.snapshotOnly) {
         int snapshotResult = StartJpeg();
@@ -380,9 +429,7 @@ void Capture::Stop()
 {
     running_ = false;
     jpegStop_ = true;
-    if (jpegThread_.joinable()) {
-        jpegThread_.join();
-    }
+    JoinJpegWorkers();
     if (capture_ != nullptr) {
         OH_AVScreenCapture_StopScreenCapture(capture_);
         OH_AVScreenCapture_Release(capture_);
@@ -504,50 +551,89 @@ int Capture::StartRgba()
     return 0;
 }
 
+void Capture::JoinJpegWorkers()
+{
+    for (auto &thread : jpegThreads_) {
+        if (thread.joinable()) {
+            thread.join();
+        }
+    }
+    jpegThreads_.clear();
+}
+
 int Capture::StartJpeg()
 {
     // 每进程独立文件，避免与其他实例/客户端截图文件名冲突导致写入失败
-    std::string path = std::string(kSnapshotDir) + "/frame_" + std::to_string(getpid()) + ".jpeg";
-    unlink(path.c_str());
-    if (!RunSnapshotCommand(path, options_.width, options_.height)) {
+    std::string prefix = std::string(kSnapshotDir) + "/frame_" + std::to_string(getpid());
+    std::string probePath = prefix + "_probe.jpeg";
+    unlink(probePath.c_str());
+    if (!RunSnapshotCommand(probePath, options_.width, options_.height)) {
         LOG_E("Capture", "snapshot_display 执行失败，截图模式不可用");
         return 3;
     }
     std::vector<uint8_t> frame;
-    if (!ReadFileAll(path, &frame) || frame.size() < 4 || frame[0] != 0xFF || frame[1] != 0xD8) {
+    if (!ReadFileAll(probePath, &frame) || frame.size() < 4 || frame[0] != 0xFF || frame[1] != 0xD8) {
         LOG_E("Capture", "截图文件无效，截图模式不可用");
         return 3;
     }
+    unlink(probePath.c_str());
+
+    int width = options_.width;
+    int height = options_.height;
+    if (!ReadJpegSize(frame, &width, &height)) {
+        if (width <= 0 || height <= 0) {
+            width = 1280;
+            height = 720;
+        }
+    }
+    jpegWidth_ = width;
+    jpegHeight_ = height;
+
+    int workers = options_.jpegWorkers;
+    if (workers < 1) {
+        workers = 1;
+    }
+    if (workers > 4) {
+        workers = 4;
+    }
+
     running_ = true;
     jpegStop_ = false;
-    jpegThread_ = std::thread([this, path]() { JpegLoop(path); });
+    jpegSeq_ = 0;
+    jpegPushed_ = 0;
+    LOG_I("Capture", "截图通道并发数=%d, 输出=%dx%d", workers, width, height);
+    for (int i = 0; i < workers; ++i) {
+        std::string path = prefix + "_" + std::to_string(i) + ".jpeg";
+        jpegThreads_.emplace_back([this, i, path]() { JpegWorker(i, path); });
+    }
     return 0;
 }
 
-void Capture::JpegLoop(const std::string &path)
+void Capture::JpegWorker(int worker, const std::string &path)
 {
-    const int64_t targetUs = 1000000 / 8; // 截图模式目标上限 8 fps
+    (void)worker;
     int consecutiveFailures = 0;
     while (!jpegStop_ && running_) {
-        int64_t start = NowUs();
+        // 记录发起顺序：迟到的旧帧不再下发，避免画面倒退
+        uint64_t seq = jpegSeq_.fetch_add(1) + 1;
         unlink(path.c_str());
         if (RunSnapshotCommand(path, options_.width, options_.height)) {
             std::vector<uint8_t> frame;
             if (ReadFileAll(path, &frame) && frame.size() > 4 && frame[0] == 0xFF && frame[1] == 0xD8) {
-                if (jpegSink_) {
-                    jpegSink_(frame.data(), frame.size());
+                if (seq > jpegPushed_.load()) {
+                    jpegPushed_ = seq;
+                    if (jpegSink_) {
+                        jpegSink_(frame.data(), frame.size());
+                    }
+                    videoFrames_.fetch_add(1);
                 }
-                videoFrames_.fetch_add(1);
                 consecutiveFailures = 0;
             }
         } else if (++consecutiveFailures == 5 && errorSink_) {
             errorSink_(1002);
         }
-        int64_t elapsed = NowUs() - start;
-        if (elapsed < targetUs) {
-            usleep(static_cast<useconds_t>(targetUs - elapsed));
-        }
     }
+    unlink(path.c_str());
 }
 
 void Capture::DispatchError(int32_t code){
