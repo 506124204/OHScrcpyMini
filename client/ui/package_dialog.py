@@ -1,4 +1,4 @@
-# Copyright 2026 刘光林 <506124204@qq.com>
+# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """应用管理对话框：应用列表与卸载。"""

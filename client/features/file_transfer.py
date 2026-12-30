@@ -1,4 +1,4 @@
-# Copyright 2026 刘光林 <506124204@qq.com>
+# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """文件推送：拖拽/选择文件后推送到设备临时目录。"""

@@ -1,4 +1,4 @@
-# Copyright 2026 刘光林 <506124204@qq.com>
+# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """信息中心：设备信息、网络信息、网络诊断、命令终端与日志查看。"""

@@ -1,4 +1,4 @@
-# Copyright 2026 刘光林 <506124204@qq.com>
+# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """剪贴板同步：PC 与设备双向（设备不支持时降级为仅发送）。

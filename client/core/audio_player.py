@@ -1,4 +1,4 @@
-# Copyright 2026 刘光林 <506124204@qq.com>
+# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """音频播放：AAC（PyAV 解码）或 PCM 直通，sounddevice 输出。"""

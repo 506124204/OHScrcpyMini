@@ -5,7 +5,7 @@
 触摸与按键注入、截图、录屏、文件推送、HAP 安装、剪贴板文本下发等功能。
 
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
-- 作者：刘光林 <506124204@qq.com>
+- 作者：Guanglin Liu (lam) <506124204@qq.com>
 
 ## 特性
 
