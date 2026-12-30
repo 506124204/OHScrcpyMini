@@ -6,7 +6,8 @@
 
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
 - 当前版本：v1.0.0
-- 作者：lam <lglin506124204@gmail.com>
+- 作者：lam
+- e-mail：lglin506124204@gmail.com
 
 ## 下载
 
