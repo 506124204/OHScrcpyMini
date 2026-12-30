@@ -447,12 +447,23 @@ class MainWindow(_BASE_WINDOW):
             self.after(0, lambda: self.clipboard_sync.handle_remote(direction, hash_value, text))
         elif kind == "state":
             state = payload
-            if state == SessionState.ERROR and session.last_error:
-                detail = session.last_error
-                self.after(0, lambda: self.status.set_hint(
-                    f"{session.device.display_name} 异常: {detail}"))
+            if state in (SessionState.ERROR, SessionState.CLOSED):
+                # 连接断开或连接失败时关闭该设备的画面
+                self.after(0, lambda: self._on_session_lost(session))
         elif kind == "clipboard_unavailable":
             self.after(0, lambda: self.status.set_hint("设备剪贴板不可用，已切换为仅发送文本"))
+
+    def _on_session_lost(self, session):
+        """会话断开或连接失败：关闭对应画面，避免留下黑屏标签页。"""
+        sn = session.device.sn
+        if sn not in self.tabs:
+            return
+        name = session.device.display_name
+        self._drop_recording(sn)
+        self.sessions.close_session(sn)
+        self._remove_tab(sn)
+        self._update_toolbar()
+        self.status.set_hint(f"{name} 连接已断开，画面已关闭")
 
     # ---------- 工具栏动作 ----------
     def _update_toolbar(self):
@@ -461,6 +472,10 @@ class MainWindow(_BASE_WINDOW):
         if session is not None:
             self.status.set_device(session.device.display_name)
             self.status.set_mode(session.mode)
+        else:
+            self.status.set_device("未选择设备")
+            self.status.set_mode("-")
+            self.status.set_stats("-")
 
     def _send_key(self, keycode: int):
         session = self._current_session()

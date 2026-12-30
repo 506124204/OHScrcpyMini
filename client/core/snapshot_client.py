@@ -22,11 +22,13 @@ _END = "===MINI_END==="
 
 
 class SnapshotClient(threading.Thread):
-    def __init__(self, sn: str, device_manager: DeviceManager, on_frame, interval: float = 0.05):
+    def __init__(self, sn: str, device_manager: DeviceManager, on_frame, interval: float = 0.05,
+                 on_lost=None):
         super().__init__(daemon=True)
         self.sn = sn
         self.manager = device_manager
         self.on_frame = on_frame
+        self.on_lost = on_lost
         self.interval = interval
         self._stop_event = threading.Event()
         self.frame_count = 0
@@ -35,6 +37,13 @@ class SnapshotClient(threading.Thread):
 
     def stop(self) -> None:
         self._stop_event.set()
+
+    def _device_present(self) -> bool:
+        """本地截图不依赖长连接，只能通过 hdc 设备列表判断是否仍在线。"""
+        try:
+            return any(device.sn == self.sn for device in self.manager.discover_devices())
+        except Exception:
+            return True  # 查询失败时不做断开判定，避免误伤
 
     def _capture_once(self):
         command = (f"mkdir -p {C.DEVICE_WORK_DIR}; "
@@ -53,6 +62,7 @@ class SnapshotClient(threading.Thread):
         return decode_jpeg(data)
 
     def run(self) -> None:
+        last_check = time.time()
         while not self._stop_event.is_set():
             start = time.time()
             try:
@@ -63,6 +73,13 @@ class SnapshotClient(threading.Thread):
                         self.on_frame(image)
             except Exception as exc:
                 LOG.debug("截图失败: %s", exc)
+
+            if self.on_lost is not None and time.time() - last_check >= 5:
+                last_check = time.time()
+                if not self._device_present():
+                    LOG.warning("%s 设备已断开，停止本地截图", self.sn)
+                    self.on_lost()
+                    return
 
             elapsed = time.time() - start
             if elapsed < self.interval:

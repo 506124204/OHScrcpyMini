@@ -221,7 +221,8 @@ class DeviceSession:
 
     def _start_local_snapshot(self):
         width, height = self.manager.get_screen_size(self.device.sn, (1280, 720))
-        self._snapshot = SnapshotClient(self.device.sn, self.manager, self._on_snapshot_frame)
+        self._snapshot = SnapshotClient(self.device.sn, self.manager, self._on_snapshot_frame,
+                                        on_lost=self._on_local_disconnect)
         self._snapshot.start()
         self.mode = C.MODE_SNAPSHOT
         self.config = StreamConfig(width=width, height=height, mode=C.MODE_SNAPSHOT,
@@ -231,6 +232,11 @@ class DeviceSession:
         self._scale_y = 1.0
         self._set_state(SessionState.SNAPSHOT)
         return True, "本地截图模式", C.MODE_SNAPSHOT
+
+    def _on_local_disconnect(self):
+        if self.state == SessionState.SNAPSHOT:
+            self.last_error = "设备已断开"
+            self._set_state(SessionState.ERROR)
 
     # ---------- 画质协商 ----------
     @staticmethod
@@ -366,7 +372,7 @@ class DeviceSession:
             self.on_state(self, "clipboard", (direction, hash_value, text))
 
     def _on_closed(self):
-        if self.state in (SessionState.STREAMING,):
+        if self.state in (SessionState.STREAMING, SessionState.SNAPSHOT):
             self._set_state(SessionState.ERROR)
             self.last_error = self.last_error or "连接已断开"
 
