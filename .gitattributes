@@ -1,0 +1,15 @@
+# 统一换行处理：源码 LF，Windows 脚本 CRLF，二进制原样
+* text=auto
+
+*.py    text eol=lf
+*.cpp   text eol=lf
+*.h     text eol=lf
+*.md    text eol=lf
+*.cfg   text eol=lf
+*.bat   text eol=crlf
+
+*.exe   binary
+*.dll   binary
+*.jpeg  binary
+*.png   binary
+*.mp4   binary

@@ -1,0 +1,37 @@
+# 构建产物
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+*.spec
+
+# 服务端编译中间文件
+server/obj/
+server/build/
+server/*.o
+server/bin/**/ohscrcpy_mini_server
+
+# 运行时产物
+logs/
+screenshots/
+recordings/
+*.log
+*.mp4
+*.png
+!docs/**/*.png
+
+# IDE / 编辑器
+.idea/
+.vscode/
+*.swp
+
+# 系统文件
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# 本地环境
+venv/
+.venv/
+env/
