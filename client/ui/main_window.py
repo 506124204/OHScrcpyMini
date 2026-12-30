@@ -201,6 +201,8 @@ class MainWindow(_BASE_WINDOW):
         for device in devices:
             self.device_tree.insert("", "end", iid=device.sn, text=device.sn,
                                     values=(device.model, device.version))
+        LOG.info("发现 %s 台设备: %s", len(devices),
+                 ", ".join(f"{d.model}({d.version})" for d in devices) or "无")
         self.status.set_hint(f"发现 {len(devices)} 台设备")
 
     def _selected_devices(self):

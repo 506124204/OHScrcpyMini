@@ -5,7 +5,13 @@
 触摸与按键注入、截图、录屏、文件推送、HAP 安装、剪贴板文本下发等功能。
 
 - 许可证：Apache License 2.0（见 [LICENSE](LICENSE)）
+- 当前版本：v1.0.0
 - 作者：lam <lglin506124204@gmail.com>
+
+## 下载
+
+已编译的 Windows 版本见 [Releases](../../releases)。解压后直接运行 `OHScrcpyMini.exe`，
+目标机器无需安装 Python。
 
 ## 特性
 

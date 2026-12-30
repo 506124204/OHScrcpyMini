@@ -4,7 +4,7 @@
 """OHScrcpyMini 客户端常量定义。"""
 
 APP_NAME = "OHScrcpyMini"
-APP_VERSION = "v1.1.0"
+APP_VERSION = "v1.0.0"
 
 # 协议
 MAGIC = b"HSM1"
