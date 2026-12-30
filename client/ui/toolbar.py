@@ -1,4 +1,4 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """工具栏：常用按键与功能入口（按窗口宽度自动换行，避免按钮被裁切）。"""

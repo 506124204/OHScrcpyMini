@@ -1,4 +1,4 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """状态栏：设备、模式、帧率、提示信息与作者信息。"""
@@ -6,7 +6,7 @@
 import tkinter as tk
 from tkinter import ttk
 
-AUTHOR = "作者: Guanglin Liu (lam)  506124204@qq.com"
+AUTHOR = "作者: lam  lglin506124204@gmail.com"
 
 
 class StatusBar(ttk.Frame):

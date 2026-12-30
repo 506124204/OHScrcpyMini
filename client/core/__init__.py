@@ -1,3 +1,3 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 

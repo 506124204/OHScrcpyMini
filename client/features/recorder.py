@@ -1,4 +1,4 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """录屏：把渲染帧重新编码为 MP4（H.264），可选 PCM 音频轨。"""

@@ -1,4 +1,4 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """主窗口：设备列表、多设备标签页、工具栏与状态栏。"""
@@ -177,7 +177,7 @@ class MainWindow(_BASE_WINDOW):
         help_menu.add_command(label="关于", command=lambda: messagebox.showinfo(
             "关于",
             f"{C.APP_NAME} {C.APP_VERSION}\nOpenHarmony 投屏与设备管理\n\n"
-            f"作者：Guanglin Liu (lam)\n邮箱：506124204@qq.com"))
+            f"作者：lam\n邮箱：lglin506124204@gmail.com"))
         menu.add_cascade(label="帮助", menu=help_menu)
         self.configure(menu=menu)
         # 画面获得焦点时 Ctrl+V 把 PC 剪贴板文本粘贴到设备当前输入框

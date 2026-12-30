@@ -40,7 +40,7 @@ feat: 新增截图到系统剪贴板
 新增源文件请在文件头部保留 SPDX 标识：
 
 ```
-# Copyright 2026 Guanglin Liu (lam)
+# Copyright 2026 lam
 # SPDX-License-Identifier: Apache-2.0
 ```
 

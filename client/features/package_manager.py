@@ -1,4 +1,4 @@
-# Copyright 2026 Guanglin Liu (lam) <506124204@qq.com>
+# Copyright 2026 lam <lglin506124204@gmail.com>
 # SPDX-License-Identifier: Apache-2.0
 
 """应用管理：HAP 安装、应用列表、卸载、设备重启。"""
